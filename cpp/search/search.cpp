@@ -1,4 +1,5 @@
 #include "search.hpp"
+#include "../shared/tokenize.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -81,13 +82,7 @@ QueryFeatures prepare_query(const std::string& text, const ScoreConfig& config, 
         }
     }
     if (std::any_of(config.methods.begin(), config.methods.end(), [](auto& m){return m.comparator == Comparator::bm25;})) {
-        std::string word;
-        for (unsigned char c : text) {
-            if (c >= 'A' && c <= 'Z') word += static_cast<char>(c-'A'+'a');
-            else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128) word += static_cast<char>(c);
-            else if (!word.empty()) { query.tokens.push_back(word); word.clear(); }
-        }
-        if (!word.empty()) query.tokens.push_back(std::move(word));
+        query.tokens = tokenize(text);
     }
     return query;
 }
