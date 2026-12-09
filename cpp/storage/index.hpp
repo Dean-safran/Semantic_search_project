@@ -6,10 +6,11 @@ namespace semantic {
 
 using EmbeddingDirs = std::unordered_map<std::string, std::filesystem::path>;
 struct IndexConfig {
-    enum class Layout { nested };
-    enum class Build { sequential };
+    enum class Layout { nested, flat };
+    enum class Build { sequential, parallel };
     Layout embedding_layout = Layout::nested;
     Build build_mode = Build::sequential;
+    std::size_t worker_count = 1;
 };
 
 class StoredIndex final : public Index {
@@ -28,7 +29,14 @@ private:
     std::vector<std::unordered_map<std::string, std::size_t>> frequencies;
     std::vector<std::size_t> lengths;
     CorpusStats stats;
-    std::unordered_map<std::string, std::vector<std::vector<float>>> embeddings;
+    struct Embeddings {
+        std::size_t dimension{};
+        std::vector<std::vector<float>> nested;
+        std::vector<float> flat;
+    };
+    std::unordered_map<std::string, Embeddings> embeddings;
+    Embeddings load_model(const std::string&, const std::filesystem::path&, IndexConfig::Layout,
+                          std::size_t& payload_bytes) const;
 
     friend StoredIndex build_index(Metrics&, const std::filesystem::path&, const EmbeddingDirs&, IndexConfig);
 };

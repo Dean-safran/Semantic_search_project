@@ -1,6 +1,6 @@
 #include "index.hpp"
 #include "search.hpp"
-#include <array>
+#include <algorithm>
 #include <fstream>
 #include <random>
 #include <stdexcept>
@@ -67,6 +67,34 @@ int main() {
     check(page.size()==3 && page[0].post.id=="c" && page[1].post.id=="b" && page[2].post.id=="a",
           "hybrid ranking");
 
+    for (auto layout : {IndexConfig::Layout::flat, IndexConfig::Layout::nested}) {
+        for (auto workers : {1U, 2U, 4U, 8U}) {
+            const IndexConfig cfg{layout, IndexConfig::Build::parallel, workers};
+            auto alternate = build_index(metrics, posts, dirs, cfg);
+            check(alternate.get_corpus_stats().document_frequency == stats.document_frequency,
+                  "document frequencies differ");
+            check(alternate.get_corpus_stats().average_post_length == stats.average_post_length,
+                  "average length differs");
+            for (std::size_t row = 0; row < index.size(); ++row) {
+                check(alternate.get_post(row).id == index.get_post(row).id, "row order");
+                check(alternate.get_doc_length(row) == index.get_doc_length(row), "document length");
+                for (const auto& [term, count] : stats.document_frequency)
+                    check(alternate.get_term_frequency(row, term) == index.get_term_frequency(row, term),
+                          "row frequency");
+                const auto expected = index.get_embedding("tiny", row);
+                auto actual = alternate.get_embedding("tiny", row);
+                check(std::equal(actual.begin(), actual.end(), expected.begin(), expected.end()), "vector values");
+                if (layout == IndexConfig::Layout::flat && row > 0)
+                    check(alternate.get_embedding("tiny", row-1).data() + actual.size() == actual.data(),
+                          "flat rows must be contiguous");
+            }
+            SearchState other_state;
+            auto other = search(metrics, alternate, query, hybrid, {}, 3, other_state);
+            check(other.size() == page.size(), "result size");
+            for (std::size_t i = 0; i < page.size(); ++i)
+                check(other[i].post.id == page[i].post.id && other[i].score == page[i].score, "hybrid results");
+        }
+    }
     auto rejects = [&] {
         try { (void)build_index(metrics, posts, dirs); }
         catch (const std::exception&) { return; }
@@ -86,6 +114,19 @@ int main() {
     write(metadata, meta);
     write(posts, corpus + corpus);
     rejects();
+    std::string many;
+    for (int i = 0; i < 23; ++i)
+        many += R"({"id":")" + std::to_string(i) + R"(","user_handle":"u","plain_text":"shared w)" +
+                std::to_string(i % 4) + R"(","url":"","timestamp":""})" + "\n";
+    write(posts, many);
+    auto reference = build_index(metrics, posts, {});
+    for (auto workers : {2U, 4U, 8U}) {
+        auto parallel = build_index(metrics, posts, {}, {IndexConfig::Layout::nested, IndexConfig::Build::parallel, workers});
+        check(parallel.get_corpus_stats().document_frequency == reference.get_corpus_stats().document_frequency,
+              "parallel merge across uneven ranges");
+        for (std::size_t row = 0; row < reference.size(); ++row)
+            check(parallel.get_term_frequency(row,"shared") == 1, "parallel row coverage");
+    }
     write(posts, "");
     auto empty = build_index(metrics, posts, {});
     check(empty.size()==0 && empty.get_corpus_stats().average_post_length==0, "empty corpus");
